@@ -61,18 +61,14 @@ class TokenManager(context: Context) {
     }
 
     fun isLoggedIn(): Boolean {
-        return !getAccessToken().isNull_or_blank()
+        return !getAccessToken().isNullOrBlank()
     }
 
     fun isAdmin(): Boolean {
-        return getUserRole() == Constants.ROLE_ADMIN
+        return getUserRole().equals(Constants.ROLE_ADMIN, ignoreCase = true)
     }
 
     fun clearSession() {
         prefs.edit().clear().apply()
-    }
-
-    private fun String?.isNull_or_blank(): Boolean {
-        return this.isNullOrBlank()
     }
 }
