@@ -1,7 +1,7 @@
 package com.example.redznet.model
 
 /**
- * Kerangka awal model data 4 entitas utama Redz Net.
+ * Kerangka model data awal untuk 4 entitas utama RedzNet.
  * Field dan anotasi serialisasi disesuaikan dengan skema tabel Supabase & SRS.
  */
 data class User(
