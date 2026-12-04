@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Klien Jaringan OkHttp & Retrofit untuk RedzNet (W2-06).
+ * Mengelola instance Retrofit tanpa menyimpan state sesi lama saat logout.
  */
 object ApiClient {
 
@@ -45,17 +46,17 @@ object ApiClient {
         onUnauthorized: (() -> Unit)? = null
     ): Retrofit {
         return retrofitInstance ?: synchronized(this) {
-            val tokenManager = TokenManager(context)
-            val client = getOkHttpClient(tokenManager, onUnauthorized)
+            retrofitInstance ?: run {
+                val tokenManager = TokenManager(context.applicationContext)
+                val client = getOkHttpClient(tokenManager, onUnauthorized)
 
-            val instance = Retrofit.Builder()
-                .baseUrl(baseUrl)
-                .client(client)
-                .addConverterFactory(GsonConverterFactory.create())
-                .build()
-
-            retrofitInstance = instance
-            instance
+                Retrofit.Builder()
+                    .baseUrl(baseUrl)
+                    .client(client)
+                    .addConverterFactory(GsonConverterFactory.create())
+                    .build()
+                    .also { retrofitInstance = it }
+            }
         }
     }
 
@@ -65,5 +66,15 @@ object ApiClient {
         onUnauthorized: (() -> Unit)? = null
     ): T {
         return getRetrofit(context, onUnauthorized = onUnauthorized).create(serviceClass)
+    }
+
+    /**
+     * Membersihkan instance Retrofit yang tersimpan saat logout
+     * agar tidak menggunakan instance atau token lama pada login berikutnya.
+     */
+    fun resetInstance() {
+        synchronized(this) {
+            retrofitInstance = null
+        }
     }
 }
