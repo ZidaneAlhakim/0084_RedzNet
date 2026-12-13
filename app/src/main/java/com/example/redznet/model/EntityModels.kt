@@ -97,4 +97,19 @@ data class Booking(
 
     @SerializedName("paket")
     val paket: Paket? = null
+
+
+)
+
+/**
+ * Model metadata berkas lokal pada Android File Storage (tanpa Room DB).
+ * Selaras dengan Data Dictionary B.4 (atribut 26-30).
+ */
+data class LocalReceiptFile(
+    val fileName: String,
+    val relativePath: String,
+    val directoryType: String,
+    val fileSize: Long,
+    val lastModified: Long,
+    val content: String = ""
 )
