@@ -10,11 +10,13 @@ import com.example.redznet.network.ApiService
 import com.example.redznet.network.AuthResponse
 import com.example.redznet.network.LoginRequest
 import com.example.redznet.network.RegisterRequest
+import com.example.redznet.utils.Constants
+import com.example.redznet.utils.ValidationUtils
 import retrofit2.Response
 
 /**
  * Penghubung antara ViewModel dengan sumber data (REST API Supabase & File Storage lokal).
- * Implementasi method CRUDS, autentikasi JWT, dan penanganan respons jaringan.
+ * Implementasi method CRUDS, autentikasi JWT, aturan status booking, dan penanganan jaringan.
  */
 class RedzNetRepository(
     private val apiService: ApiService,
@@ -82,9 +84,18 @@ class RedzNetRepository(
 
     fun getCurrentUserId(): String? = tokenManager.getUserId()
 
+    fun getCurrentUserName(): String? = tokenManager.getUserName()
+
+    fun getCurrentUserEmail(): String? = tokenManager.getUserEmail()
+
+    fun getCurrentUserRole(): String? = tokenManager.getUserRole()
+
     // === USERS CRUDS ===
 
     suspend fun getUsers(searchQuery: String? = null): Resource<List<User>> {
+        if (!tokenManager.isAdmin()) {
+            return Resource.Error("Akses ditolak: hanya Admin yang dapat mencari daftar seluruh pengguna.")
+        }
         val nameParam = if (!searchQuery.isNullOrBlank()) "ilike.*$searchQuery*" else null
         return safeApiCall { apiService.getUsers(nameQuery = nameParam) }
     }
@@ -197,8 +208,48 @@ class RedzNetRepository(
         }
     }
 
+    suspend fun hasScheduleConflict(
+        stationId: String,
+        jadwalWaktu: String,
+        durasiJam: Int,
+        excludeBookingId: String? = null
+    ): Resource<Boolean> {
+        val existingResult = getBookings()
+        return when (existingResult) {
+            is Resource.Success -> {
+                val conflict = existingResult.data.any { existing ->
+                    existing.stationId == stationId &&
+                            existing.id != excludeBookingId &&
+                            (existing.statusBooking == Constants.BOOKING_PENDING ||
+                                    existing.statusBooking == Constants.BOOKING_CONFIRMED) &&
+                            ValidationUtils.isScheduleOverlapping(
+                                existingStartStr = existing.jadwalWaktu,
+                                existingDurationHours = existing.durasiJam,
+                                newStartStr = jadwalWaktu,
+                                newDurationHours = durasiJam
+                            )
+                }
+                Resource.Success(conflict)
+            }
+            is Resource.Error -> Resource.Error(existingResult.message, existingResult.cause)
+            is Resource.Loading -> Resource.Loading
+        }
+    }
+
     suspend fun createBooking(booking: Booking): Resource<Booking?> {
-        val response = safeApiCall { apiService.createBooking(booking) }
+        if (!ValidationUtils.isValidJadwalFormat(booking.jadwalWaktu)) {
+            return Resource.Error("Format jadwal waktu tidak valid (gunakan YYYY-MM-DD HH:mm).")
+        }
+        when (val conflictCheck = hasScheduleConflict(booking.stationId, booking.jadwalWaktu, booking.durasiJam)) {
+            is Resource.Success -> if (conflictCheck.data) {
+                return Resource.Error("Jadwal bentrok! Unit PC sudah dipesan pada rentang waktu tersebut.")
+            }
+            is Resource.Error -> return Resource.Error(conflictCheck.message)
+            is Resource.Loading -> Unit
+        }
+
+        val pendingBooking = booking.copy(statusBooking = Constants.BOOKING_PENDING)
+        val response = safeApiCall { apiService.createBooking(pendingBooking) }
         return when (response) {
             is Resource.Success -> Resource.Success(response.data.firstOrNull())
             is Resource.Error -> Resource.Error(response.message, response.cause)
@@ -206,8 +257,38 @@ class RedzNetRepository(
         }
     }
 
-    suspend fun updateBooking(id: String, updates: Map<String, Any>): Resource<Booking?> {
-        val response = safeApiCall { apiService.updateBooking(idQuery = "eq.$id", updates = updates) }
+    suspend fun updateBooking(
+        currentBooking: Booking,
+        updates: Map<String, Any>
+    ): Resource<Booking?> {
+        val isAdmin = tokenManager.isAdmin()
+        if (!isAdmin) {
+            if (currentBooking.statusBooking != Constants.BOOKING_PENDING) {
+                return Resource.Error("Reservasi berstatus '${currentBooking.statusBooking}' bersifat read-only dan tidak dapat diubah.")
+            }
+            if (updates.containsKey("status_booking")) {
+                return Resource.Error("Akses ditolak: hanya Admin yang dapat mengubah status reservasi.")
+            }
+        }
+
+        val targetStationId = (updates["station_id"] as? String) ?: currentBooking.stationId
+        val targetJadwal = (updates["jadwal_waktu"] as? String) ?: currentBooking.jadwalWaktu
+        val targetDurasi = (updates["durasi_jam"] as? Int) ?: currentBooking.durasiJam
+
+        if (updates.containsKey("station_id") || updates.containsKey("jadwal_waktu") || updates.containsKey("durasi_jam")) {
+            if (!ValidationUtils.isValidJadwalFormat(targetJadwal)) {
+                return Resource.Error("Format jadwal waktu tidak valid (gunakan YYYY-MM-DD HH:mm).")
+            }
+            when (val conflictCheck = hasScheduleConflict(targetStationId, targetJadwal, targetDurasi, currentBooking.id)) {
+                is Resource.Success -> if (conflictCheck.data) {
+                    return Resource.Error("Jadwal baru bentrok dengan reservasi lain pada unit PC ini.")
+                }
+                is Resource.Error -> return Resource.Error(conflictCheck.message)
+                is Resource.Loading -> Unit
+            }
+        }
+
+        val response = safeApiCall { apiService.updateBooking(idQuery = "eq.${currentBooking.id}", updates = updates) }
         return when (response) {
             is Resource.Success -> Resource.Success(response.data.firstOrNull())
             is Resource.Error -> Resource.Error(response.message, response.cause)
@@ -215,8 +296,11 @@ class RedzNetRepository(
         }
     }
 
-    suspend fun deleteBooking(id: String): Resource<Unit> {
-        return safeApiCall { apiService.deleteBooking(idQuery = "eq.$id") }
+    suspend fun deleteBooking(currentBooking: Booking): Resource<Unit> {
+        if (!tokenManager.isAdmin() && currentBooking.statusBooking != Constants.BOOKING_PENDING) {
+            return Resource.Error("Reservasi berstatus '${currentBooking.statusBooking}' tidak dapat dibatalkan oleh pengguna.")
+        }
+        return safeApiCall { apiService.deleteBooking(idQuery = "eq.${currentBooking.id}") }
     }
 
     // === HELPER EKSEKUSI API AMAN ===
