@@ -50,7 +50,7 @@ Aplikasi menerapkan 5 modul dengan operasi **CRUDS** (*Create, Read, Update, Del
 - `network` — `ApiConfig`, `ApiClient`, `AuthInterceptor`, `AuthModels`, dan `ApiService`.
 - `ui` — `navigation` (`ScreenRoute`, `RedzNetNavGraph`), `theme`, `components` reusable, dan layar UI Compose (`screens`).
 - `utils` — `Constants` dan `ValidationUtils` (validasi form & bentrok jadwal).
-- `viewmodel` — `RedzNetUiState` dan pengelola state MVVM per fitur.
+- `viewmodel` — `RedzNetViewModelFactory`, `RedzNetUiState`, dan 6 pengelola state MVVM (`Auth`, `User`, `Station`, `Paket`, `Booking`, `LocalFile`).
 
 ---
 
@@ -58,13 +58,14 @@ Aplikasi menerapkan 5 modul dengan operasi **CRUDS** (*Create, Read, Update, Del
 | Modul / Lapisan | Status | Keterangan |
 | :--- | :---: | :--- |
 | Dokumen SRS & Diagram UML/ERD (`v0.2`) | Selesai | Use Case, ERD, 2 Activity Diagram, dan Data Dictionary 30 atribut |
-| Struktur MVVM, Konstanta, & Validasi (`utils`) | Selesai | `Constants.kt` & `ValidationUtils.kt` |
-| Model Entitas (`model`) | Selesai | `User`, `Station`, `Paket`, `Booking` |
+| Struktur MVVM, Konstanta, & Validasi (`utils`) | Selesai | `Constants.kt` & `ValidationUtils.kt` (validasi form & *time-slot overlap*) |
+| Model Entitas (`model`) | Selesai | `User`, `Station`, `Paket`, `Booking`, dan `LocalReceiptFile` |
 | Lapisan Jaringan & JWT (`network` & `TokenManager`) | Selesai | Retrofit, OkHttp, `AuthInterceptor`, Refresh Token DTO |
-| Repository REST API (`data/RedzNetRepository.kt`) | Selesai | Operasi CRUDS & pembungkus `Resource` |
-| Komponen UI & Navigasi Dasar (`ui/components`, `ui/navigation`) | Selesai | TopBar, Search, Loading, Error, EmptyState, ConfirmDeleteDialog |
-| Penyimpanan File Lokal (`data/local/LocalFileRepository.kt`) | Dalam Pengerjaan | CRUDS berkas struk lokal pada `redznet_files` |
-| Lapisan ViewModel & Layar Compose (`viewmodel`, `ui/screens`) | Berikutnya | Integrasi state dan antarmuka lengkap User & Admin |
+| Repository REST API & Aturan Bisnis (`RedzNetRepository`) | Selesai | CRUDS API, pengecekan bentrok jadwal, kunci `"pending"`, & pembatasan peran |
+| Penyimpanan File Lokal (`data/local/LocalFileRepository.kt`) | Selesai | CRUDS berkas struk lokal pada `redznet_files` tanpa Room DB |
+| Lapisan ViewModel & Factory (`viewmodel`) | Selesai | `RedzNetViewModelFactory` + 6 kelas ViewModel lengkap |
+| Layar Auth, Dashboard, & Profil (`ui/screens` Tahap 1) | Selesai | `LoginScreen`, `RegisterScreen`, `HomeUserScreen`, `HomeAdminScreen`, `ProfileScreen` |
+| Layar CRUDS Entitas & Penyambungan Navigasi Akhir | Berikutnya | `Stations`, `Pakets`, `Bookings`, `Users`, `LocalFiles`, & `RedzNetNavGraph` |
 
 ---
 
@@ -84,3 +85,12 @@ Aplikasi menerapkan 5 modul dengan operasi **CRUDS** (*Create, Read, Update, Del
   - `60959e9` — Penambahan DTO `AuthModels` dan endpoint Retrofit pada `ApiService`.
   - `c19dd8a` — Penambahan sealed class `Resource` untuk state respons UI.
   - `81e3df6` — Implementasi `RedzNetRepository` dengan penanganan jaringan CRUDS yang aman.
+- **Minggu 4 (Android File Storage, Aturan Bisnis SRS, ViewModel, & Layar Auth/Dashboard):**
+  - `24fec6e` — Implementasi `LocalFileRepository` untuk CRUDS file bukti reservasi lokal pada Android File Storage.
+  - `1a1c767` — Penambahan model `LocalReceiptFile` sesuai Data Dictionary SRS.
+  - `69e0566` — Penambahan validasi format jadwal dan pengecekan bentrok waktu (*time-slot overlap*) pada `ValidationUtils`.
+  - `74cfc2b` — Penerapan aturan bisnis SRS pada `RedzNetRepository` (cek bentrok jadwal, kunci status `"pending"`, dan pembatasan akses peran).
+  - `9cc42ad` — Implementasi `RedzNetViewModelFactory`, `AuthViewModel`, dan `UserViewModel`.
+  - `f7453d5` — Implementasi `StationViewModel`, `PaketViewModel`, `BookingViewModel`, dan `LocalFileViewModel`.
+  - `39b0de6` — Implementasi layar `LoginScreen` dan `RegisterScreen` beserta validasi input.
+  - `3461adc` — Implementasi layar `HomeUserScreen`, `HomeAdminScreen`, dan `ProfileScreen`.
