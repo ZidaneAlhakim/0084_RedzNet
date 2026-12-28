@@ -9,328 +9,404 @@ import com.example.redznet.network.ApiClient
 import com.example.redznet.network.ApiService
 import com.example.redznet.network.AuthResponse
 import com.example.redznet.network.LoginRequest
+import com.example.redznet.network.RefreshTokenRequest
 import com.example.redznet.network.RegisterRequest
 import com.example.redznet.utils.Constants
 import com.example.redznet.utils.ValidationUtils
 import retrofit2.Response
+import java.io.IOException
 
-/**
- * Penghubung antara ViewModel dengan sumber data (REST API Supabase & File Storage lokal).
- * Implementasi method CRUDS, autentikasi JWT, aturan status booking, dan penanganan jaringan.
- */
 class RedzNetRepository(
     private val apiService: ApiService,
     private val tokenManager: TokenManager
 ) {
 
-    // === AUTENTIKASI ===
-
-    suspend fun login(email: String, password: String): Resource<AuthResponse> {
-        val response = safeApiCall {
-            apiService.login(LoginRequest(email = email, password = password))
-        }
-
-        if (response is Resource.Success) {
-            val authData = response.data
-            val accessToken = authData.accessToken
-            val refreshToken = authData.refreshToken
-            if (!accessToken.isNullOrBlank() && !refreshToken.isNullOrBlank()) {
-                tokenManager.saveTokens(accessToken, refreshToken)
-            }
-            authData.user?.let { user ->
-                tokenManager.saveUserSession(
-                    userId = user.id,
-                    email = user.email,
-                    role = user.role,
-                    name = user.nama
-                )
-            }
-        }
-        return response
-    }
-
-    suspend fun register(nama: String, email: String, password: String): Resource<AuthResponse> {
-        val response = safeApiCall {
-            apiService.register(RegisterRequest(nama = nama, email = email, password = password))
-        }
-
-        if (response is Resource.Success) {
-            val authData = response.data
-            val accessToken = authData.accessToken
-            val refreshToken = authData.refreshToken
-            if (!accessToken.isNullOrBlank() && !refreshToken.isNullOrBlank()) {
-                tokenManager.saveTokens(accessToken, refreshToken)
-            }
-            authData.user?.let { user ->
-                tokenManager.saveUserSession(
-                    userId = user.id,
-                    email = user.email,
-                    role = user.role,
-                    name = user.nama
-                )
-            }
-        }
-        return response
-    }
+    // === INFORMASI SESI LOKAL ===
+    fun isLoggedIn(): Boolean = tokenManager.isLoggedIn()
+    fun isAdmin(): Boolean = tokenManager.isAdmin()
+    fun getCurrentUserId(): String? = tokenManager.getUserId()
+    fun getCurrentUserEmail(): String? = tokenManager.getUserEmail()
+    fun getCurrentUserName(): String? = tokenManager.getUserName()
+    fun getCurrentUserRole(): String? = tokenManager.getUserRole()
 
     fun logout() {
         tokenManager.clearSession()
         ApiClient.resetInstance()
     }
 
-    fun isLoggedIn(): Boolean = tokenManager.isLoggedIn()
+    // === AUTENTIKASI ===
+    suspend fun login(email: String, password: String): Resource<AuthResponse> {
+        return safeApiCall {
+            val response = apiService.login(LoginRequest(email = email, password = password))
+            if (response.isSuccessful) {
+                val body = response.body()
+                if (body != null && !body.accessToken.isNullOrBlank()) {
+                    tokenManager.saveTokens(
+                        accessToken = body.accessToken,
+                        refreshToken = body.refreshToken.orEmpty()
+                    )
+                    val user = body.user
+                    val role = user?.role ?: Constants.ROLE_USER
+                    tokenManager.saveUserSession(
+                        userId = user?.id.orEmpty(),
+                        email = user?.email ?: email,
+                        role = role,
+                        name = user?.nama.orEmpty()
+                    )
+                    Resource.Success(body)
+                } else {
+                    Resource.Error("Gagal memuat data akun. Silakan coba lagi.")
+                }
+            } else {
+                Resource.Error(parseHttpError(response.code(), response.errorBody()?.string()))
+            }
+        }
+    }
 
-    fun isAdmin(): Boolean = tokenManager.isAdmin()
+    suspend fun register(nama: String, email: String, password: String): Resource<AuthResponse> {
+        return safeApiCall {
+            val response = apiService.register(
+                RegisterRequest(email = email, password = password, nama = nama)
+            )
+            if (response.isSuccessful) {
+                val body = response.body()
+                if (body != null) {
+                    if (!body.accessToken.isNullOrBlank()) {
+                        tokenManager.saveTokens(
+                            accessToken = body.accessToken,
+                            refreshToken = body.refreshToken.orEmpty()
+                        )
+                        val user = body.user
+                        tokenManager.saveUserSession(
+                            userId = user?.id.orEmpty(),
+                            email = user?.email ?: email,
+                            role = user?.role ?: Constants.ROLE_USER,
+                            name = nama
+                        )
+                    }
+                    Resource.Success(body)
+                } else {
+                    Resource.Error("Pendaftaran belum berhasil. Silakan coba lagi.")
+                }
+            } else {
+                Resource.Error(parseHttpError(response.code(), response.errorBody()?.string()))
+            }
+        }
+    }
 
-    fun getCurrentUserId(): String? = tokenManager.getUserId()
-
-    fun getCurrentUserName(): String? = tokenManager.getUserName()
-
-    fun getCurrentUserEmail(): String? = tokenManager.getUserEmail()
-
-    fun getCurrentUserRole(): String? = tokenManager.getUserRole()
+    suspend fun refreshToken(): Resource<AuthResponse> {
+        val currentRefreshToken = tokenManager.getRefreshToken()
+        if (currentRefreshToken.isNullOrBlank()) {
+            return Resource.Error("Sesi Anda telah berakhir. Silakan masuk kembali.")
+        }
+        return safeApiCall {
+            val response = apiService.refreshToken(RefreshTokenRequest(currentRefreshToken))
+            if (response.isSuccessful) {
+                val body = response.body()
+                if (body != null && !body.accessToken.isNullOrBlank()) {
+                    tokenManager.saveTokens(
+                        accessToken = body.accessToken,
+                        refreshToken = body.refreshToken ?: currentRefreshToken
+                    )
+                    Resource.Success(body)
+                } else {
+                    Resource.Error("Gagal memperbarui sesi. Silakan masuk kembali.")
+                }
+            } else {
+                Resource.Error(parseHttpError(response.code(), response.errorBody()?.string()))
+            }
+        }
+    }
 
     // === USERS CRUDS ===
-
-    suspend fun getUsers(searchQuery: String? = null): Resource<List<User>> {
+    suspend fun getUsers(searchQuery: String = ""): Resource<List<User>> {
         if (!tokenManager.isAdmin()) {
-            return Resource.Error("Akses ditolak: hanya Admin yang dapat mencari daftar seluruh pengguna.")
+            return Resource.Error("Hanya admin yang dapat melihat daftar semua pengguna.")
         }
-        val nameParam = if (!searchQuery.isNullOrBlank()) "ilike.*$searchQuery*" else null
-        return safeApiCall { apiService.getUsers(nameQuery = nameParam) }
-    }
-
-    suspend fun getUserById(id: String): Resource<User?> {
-        val response = safeApiCall { apiService.getUserById(idQuery = "eq.$id") }
-        return when (response) {
-            is Resource.Success -> Resource.Success(response.data.firstOrNull())
-            is Resource.Error -> Resource.Error(response.message, response.cause)
-            is Resource.Loading -> Resource.Loading
+        return safeApiCall {
+            val nameFilter = if (searchQuery.isNotBlank()) "ilike.*${searchQuery.trim()}*" else null
+            val response = apiService.getUsers(nameQuery = nameFilter)
+            handleListResponse(response)
         }
     }
 
-    suspend fun createUser(user: User): Resource<User?> {
-        val response = safeApiCall { apiService.createUser(user) }
-        return when (response) {
-            is Resource.Success -> Resource.Success(response.data.firstOrNull())
-            is Resource.Error -> Resource.Error(response.message, response.cause)
-            is Resource.Loading -> Resource.Loading
+    suspend fun getUserById(userId: String): Resource<User> {
+        return safeApiCall {
+            val response = apiService.getUserById(idQuery = "eq.$userId")
+            if (response.isSuccessful) {
+                val user = response.body()?.firstOrNull()
+                if (user != null) Resource.Success(user)
+                else Resource.Error("Data pengguna tidak ditemukan.")
+            } else {
+                Resource.Error(parseHttpError(response.code(), response.errorBody()?.string()))
+            }
         }
     }
 
-    suspend fun updateUser(id: String, updates: Map<String, Any>): Resource<User?> {
-        val response = safeApiCall { apiService.updateUser(idQuery = "eq.$id", updates = updates) }
-        return when (response) {
-            is Resource.Success -> Resource.Success(response.data.firstOrNull())
-            is Resource.Error -> Resource.Error(response.message, response.cause)
-            is Resource.Loading -> Resource.Loading
+    suspend fun createUser(user: User): Resource<User> {
+        if (!tokenManager.isAdmin()) {
+            return Resource.Error("Hanya admin yang dapat menambahkan pengguna baru.")
+        }
+        return safeApiCall {
+            val response = apiService.createUser(user)
+            handleSingleFromListResponse(response, "Gagal menambahkan data pengguna.")
+        }
+    }
+
+    suspend fun updateUser(id: String, updates: Map<String, Any>): Resource<User> {
+        val currentId = tokenManager.getUserId()
+        if (!tokenManager.isAdmin() && id != currentId) {
+            return Resource.Error("Anda hanya dapat mengubah profil milik Anda sendiri.")
+        }
+        return safeApiCall {
+            val response = apiService.updateUser(idQuery = "eq.$id", updates = updates)
+            handleSingleFromListResponse(response, "Gagal memperbarui data pengguna.")
         }
     }
 
     suspend fun deleteUser(id: String): Resource<Unit> {
-        return safeApiCall { apiService.deleteUser(idQuery = "eq.$id") }
+        if (!tokenManager.isAdmin()) {
+            return Resource.Error("Hanya admin yang dapat menghapus akun pengguna.")
+        }
+        return safeApiCall {
+            val response = apiService.deleteUser(idQuery = "eq.$id")
+            handleUnitResponse(response)
+        }
     }
 
     // === STATIONS CRUDS ===
-
-    suspend fun getStations(
-        searchPc: String? = null,
-        statusFilter: String? = null
-    ): Resource<List<Station>> {
-        val pcParam = if (!searchPc.isNullOrBlank()) "ilike.*$searchPc*" else null
-        val statusParam = if (!statusFilter.isNullOrBlank()) "eq.$statusFilter" else null
+    suspend fun getStations(searchQuery: String = "", statusFilter: String = ""): Resource<List<Station>> {
         return safeApiCall {
-            apiService.getStations(searchPc = pcParam, statusFilter = statusParam)
+            val pcFilter = if (searchQuery.isNotBlank()) "ilike.*${searchQuery.trim()}*" else null
+            val statusQuery = if (statusFilter.isNotBlank()) "eq.${statusFilter.trim()}" else null
+            val response = apiService.getStations(searchPc = pcFilter, statusFilter = statusQuery)
+            handleListResponse(response)
         }
     }
 
-    suspend fun createStation(station: Station): Resource<Station?> {
-        val response = safeApiCall { apiService.createStation(station) }
-        return when (response) {
-            is Resource.Success -> Resource.Success(response.data.firstOrNull())
-            is Resource.Error -> Resource.Error(response.message, response.cause)
-            is Resource.Loading -> Resource.Loading
+    suspend fun createStation(station: Station): Resource<Station> {
+        if (!tokenManager.isAdmin()) {
+            return Resource.Error("Hanya admin yang dapat menambah unit PC.")
+        }
+        return safeApiCall {
+            val response = apiService.createStation(station)
+            handleSingleFromListResponse(response, "Gagal menambahkan unit PC.")
         }
     }
 
-    suspend fun updateStation(id: String, updates: Map<String, Any>): Resource<Station?> {
-        val response = safeApiCall { apiService.updateStation(idQuery = "eq.$id", updates = updates) }
-        return when (response) {
-            is Resource.Success -> Resource.Success(response.data.firstOrNull())
-            is Resource.Error -> Resource.Error(response.message, response.cause)
-            is Resource.Loading -> Resource.Loading
+    suspend fun updateStation(id: String, updates: Map<String, Any>): Resource<Station> {
+        if (!tokenManager.isAdmin()) {
+            return Resource.Error("Hanya admin yang dapat mengubah data unit PC.")
+        }
+        return safeApiCall {
+            val response = apiService.updateStation(idQuery = "eq.$id", updates = updates)
+            handleSingleFromListResponse(response, "Gagal memperbarui data unit PC.")
         }
     }
 
     suspend fun deleteStation(id: String): Resource<Unit> {
-        return safeApiCall { apiService.deleteStation(idQuery = "eq.$id") }
-    }
-
-    // === PAKETS CRUDS ===
-
-    suspend fun getPakets(searchNama: String? = null): Resource<List<Paket>> {
-        val namaParam = if (!searchNama.isNullOrBlank()) "ilike.*$searchNama*" else null
-        return safeApiCall { apiService.getPakets(searchNama = namaParam) }
-    }
-
-    suspend fun createPaket(paket: Paket): Resource<Paket?> {
-        val response = safeApiCall { apiService.createPaket(paket) }
-        return when (response) {
-            is Resource.Success -> Resource.Success(response.data.firstOrNull())
-            is Resource.Error -> Resource.Error(response.message, response.cause)
-            is Resource.Loading -> Resource.Loading
+        if (!tokenManager.isAdmin()) {
+            return Resource.Error("Hanya admin yang dapat menghapus unit PC.")
+        }
+        return safeApiCall {
+            val response = apiService.deleteStation(idQuery = "eq.$id")
+            handleUnitResponse(response)
         }
     }
 
-    suspend fun updatePaket(id: String, updates: Map<String, Any>): Resource<Paket?> {
-        val response = safeApiCall { apiService.updatePaket(idQuery = "eq.$id", updates = updates) }
-        return when (response) {
-            is Resource.Success -> Resource.Success(response.data.firstOrNull())
-            is Resource.Error -> Resource.Error(response.message, response.cause)
-            is Resource.Loading -> Resource.Loading
+    // === PAKETS CRUDS ===
+    suspend fun getPakets(searchQuery: String = ""): Resource<List<Paket>> {
+        return safeApiCall {
+            val namaFilter = if (searchQuery.isNotBlank()) "ilike.*${searchQuery.trim()}*" else null
+            val response = apiService.getPakets(searchNama = namaFilter)
+            handleListResponse(response)
+        }
+    }
+
+    suspend fun createPaket(paket: Paket): Resource<Paket> {
+        if (!tokenManager.isAdmin()) {
+            return Resource.Error("Hanya admin yang dapat menambah paket layanan.")
+        }
+        return safeApiCall {
+            val response = apiService.createPaket(paket)
+            handleSingleFromListResponse(response, "Gagal menambahkan paket layanan.")
+        }
+    }
+
+    suspend fun updatePaket(id: String, updates: Map<String, Any>): Resource<Paket> {
+        if (!tokenManager.isAdmin()) {
+            return Resource.Error("Hanya admin yang dapat mengubah paket layanan.")
+        }
+        return safeApiCall {
+            val response = apiService.updatePaket(idQuery = "eq.$id", updates = updates)
+            handleSingleFromListResponse(response, "Gagal memperbarui paket layanan.")
         }
     }
 
     suspend fun deletePaket(id: String): Resource<Unit> {
-        return safeApiCall { apiService.deletePaket(idQuery = "eq.$id") }
+        if (!tokenManager.isAdmin()) {
+            return Resource.Error("Hanya admin yang dapat menghapus paket layanan.")
+        }
+        return safeApiCall {
+            val response = apiService.deletePaket(idQuery = "eq.$id")
+            handleUnitResponse(response)
+        }
     }
 
-    // === BOOKINGS CRUDS ===
-
+    // === BOOKINGS CRUDS + ATURAN BISNIS SRS ===
     suspend fun getBookings(
         userIdFilter: String? = null,
         statusFilter: String? = null
     ): Resource<List<Booking>> {
-        val userParam = if (!userIdFilter.isNullOrBlank()) "eq.$userIdFilter" else null
-        val statusParam = if (!statusFilter.isNullOrBlank()) "eq.$statusFilter" else null
         return safeApiCall {
-            apiService.getBookings(userIdFilter = userParam, statusFilter = statusParam)
+            val uidQuery = if (!userIdFilter.isNullOrBlank()) "eq.$userIdFilter" else null
+            val stQuery = if (!statusFilter.isNullOrBlank()) "eq.$statusFilter" else null
+            val response = apiService.getBookings(userIdFilter = uidQuery, statusFilter = stQuery)
+            handleListResponse(response)
         }
     }
 
-    suspend fun hasScheduleConflict(
+    suspend fun createBooking(booking: Booking): Resource<Booking> {
+        if (!ValidationUtils.isValidJadwalWaktu(booking.jadwalWaktu)) {
+            return Resource.Error("Format jadwal belum sesuai. Gunakan contoh: 2026-12-29 19:00.")
+        }
+
+        // Cek bentrok jadwal sebelum menyimpan
+        val conflictResult = checkScheduleConflict(
+            stationId = booking.stationId,
+            jadwalWaktu = booking.jadwalWaktu,
+            durasiJam = booking.durasiJam
+        )
+        if (conflictResult != null) {
+            return Resource.Error(conflictResult)
+        }
+
+        return safeApiCall {
+            val response = apiService.createBooking(booking)
+            handleSingleFromListResponse(response, "Gagal membuat reservasi. Silakan coba lagi.")
+        }
+    }
+
+    suspend fun updateBooking(existingBooking: Booking, updates: Map<String, Any>): Resource<Booking> {
+        if (!tokenManager.isAdmin() && existingBooking.statusBooking != Constants.BOOKING_PENDING) {
+            return Resource.Error("Reservasi yang sudah diproses tidak dapat diubah lagi.")
+        }
+
+        val newJadwal = updates["jadwal_waktu"] as? String ?: existingBooking.jadwalWaktu
+        val newStationId = updates["station_id"] as? String ?: existingBooking.stationId
+        val newDurasi = (updates["durasi_jam"] as? Number)?.toInt() ?: existingBooking.durasiJam
+
+        if (updates.containsKey("jadwal_waktu") || updates.containsKey("station_id") || updates.containsKey("durasi_jam")) {
+            if (!ValidationUtils.isValidJadwalWaktu(newJadwal)) {
+                return Resource.Error("Format jadwal belum sesuai. Gunakan contoh: 2026-12-29 19:00.")
+            }
+            val conflictResult = checkScheduleConflict(
+                stationId = newStationId,
+                jadwalWaktu = newJadwal,
+                durasiJam = newDurasi,
+                excludeBookingId = existingBooking.id
+            )
+            if (conflictResult != null) {
+                return Resource.Error(conflictResult)
+            }
+        }
+
+        return safeApiCall {
+            val response = apiService.updateBooking(idQuery = "eq.${existingBooking.id}", updates = updates)
+            handleSingleFromListResponse(response, "Gagal memperbarui reservasi.")
+        }
+    }
+
+    suspend fun deleteBooking(booking: Booking): Resource<Unit> {
+        if (!tokenManager.isAdmin() && booking.statusBooking != Constants.BOOKING_PENDING) {
+            return Resource.Error("Reservasi yang sudah diproses tidak dapat dibatalkan.")
+        }
+        return safeApiCall {
+            val response = apiService.deleteBooking(idQuery = "eq.${booking.id}")
+            handleUnitResponse(response)
+        }
+    }
+
+    private suspend fun checkScheduleConflict(
         stationId: String,
         jadwalWaktu: String,
         durasiJam: Int,
         excludeBookingId: String? = null
-    ): Resource<Boolean> {
-        val existingResult = getBookings()
-        return when (existingResult) {
-            is Resource.Success -> {
-                val conflict = existingResult.data.any { existing ->
-                    existing.stationId == stationId &&
-                            existing.id != excludeBookingId &&
-                            (existing.statusBooking == Constants.BOOKING_PENDING ||
-                                    existing.statusBooking == Constants.BOOKING_CONFIRMED) &&
-                            ValidationUtils.isScheduleOverlapping(
-                                existingStartStr = existing.jadwalWaktu,
-                                existingDurationHours = existing.durasiJam,
-                                newStartStr = jadwalWaktu,
-                                newDurationHours = durasiJam
-                            )
-                }
-                Resource.Success(conflict)
+    ): String? {
+        val allBookingsResult = getBookings()
+        if (allBookingsResult is Resource.Success) {
+            val hasConflict = ValidationUtils.hasScheduleConflict(
+                existingBookings = allBookingsResult.data,
+                targetStationId = stationId,
+                targetJadwal = jadwalWaktu,
+                targetDurasiJam = durasiJam,
+                excludeBookingId = excludeBookingId
+            )
+            if (hasConflict) {
+                return "Jadwal tersebut sudah dipesan orang lain. Silakan pilih jam atau PC lain."
             }
-            is Resource.Error -> Resource.Error(existingResult.message, existingResult.cause)
-            is Resource.Loading -> Resource.Loading
         }
+        return null
     }
 
-    suspend fun createBooking(booking: Booking): Resource<Booking?> {
-        if (!ValidationUtils.isValidJadwalFormat(booking.jadwalWaktu)) {
-            return Resource.Error("Format jadwal waktu tidak valid (gunakan YYYY-MM-DD HH:mm).")
-        }
-        when (val conflictCheck = hasScheduleConflict(booking.stationId, booking.jadwalWaktu, booking.durasiJam)) {
-            is Resource.Success -> if (conflictCheck.data) {
-                return Resource.Error("Jadwal bentrok! Unit PC sudah dipesan pada rentang waktu tersebut.")
-            }
-            is Resource.Error -> return Resource.Error(conflictCheck.message)
-            is Resource.Loading -> Unit
-        }
-
-        val pendingBooking = booking.copy(statusBooking = Constants.BOOKING_PENDING)
-        val response = safeApiCall { apiService.createBooking(pendingBooking) }
-        return when (response) {
-            is Resource.Success -> Resource.Success(response.data.firstOrNull())
-            is Resource.Error -> Resource.Error(response.message, response.cause)
-            is Resource.Loading -> Resource.Loading
-        }
-    }
-
-    suspend fun updateBooking(
-        currentBooking: Booking,
-        updates: Map<String, Any>
-    ): Resource<Booking?> {
-        val isAdmin = tokenManager.isAdmin()
-        if (!isAdmin) {
-            if (currentBooking.statusBooking != Constants.BOOKING_PENDING) {
-                return Resource.Error("Reservasi berstatus '${currentBooking.statusBooking}' bersifat read-only dan tidak dapat diubah.")
-            }
-            if (updates.containsKey("status_booking")) {
-                return Resource.Error("Akses ditolak: hanya Admin yang dapat mengubah status reservasi.")
-            }
-        }
-
-        val targetStationId = (updates["station_id"] as? String) ?: currentBooking.stationId
-        val targetJadwal = (updates["jadwal_waktu"] as? String) ?: currentBooking.jadwalWaktu
-        val targetDurasi = (updates["durasi_jam"] as? Int) ?: currentBooking.durasiJam
-
-        if (updates.containsKey("station_id") || updates.containsKey("jadwal_waktu") || updates.containsKey("durasi_jam")) {
-            if (!ValidationUtils.isValidJadwalFormat(targetJadwal)) {
-                return Resource.Error("Format jadwal waktu tidak valid (gunakan YYYY-MM-DD HH:mm).")
-            }
-            when (val conflictCheck = hasScheduleConflict(targetStationId, targetJadwal, targetDurasi, currentBooking.id)) {
-                is Resource.Success -> if (conflictCheck.data) {
-                    return Resource.Error("Jadwal baru bentrok dengan reservasi lain pada unit PC ini.")
-                }
-                is Resource.Error -> return Resource.Error(conflictCheck.message)
-                is Resource.Loading -> Unit
-            }
-        }
-
-        val response = safeApiCall { apiService.updateBooking(idQuery = "eq.${currentBooking.id}", updates = updates) }
-        return when (response) {
-            is Resource.Success -> Resource.Success(response.data.firstOrNull())
-            is Resource.Error -> Resource.Error(response.message, response.cause)
-            is Resource.Loading -> Resource.Loading
-        }
-    }
-
-    suspend fun deleteBooking(currentBooking: Booking): Resource<Unit> {
-        if (!tokenManager.isAdmin() && currentBooking.statusBooking != Constants.BOOKING_PENDING) {
-            return Resource.Error("Reservasi berstatus '${currentBooking.statusBooking}' tidak dapat dibatalkan oleh pengguna.")
-        }
-        return safeApiCall { apiService.deleteBooking(idQuery = "eq.${currentBooking.id}") }
-    }
-
-    // === HELPER EKSEKUSI API AMAN ===
-
-    private suspend fun <T> safeApiCall(apiCall: suspend () -> Response<T>): Resource<T> {
+    // === HELPER RESPONS & ERROR RAMAH PENGGUNA ===
+    private suspend fun <T> safeApiCall(block: suspend () -> Resource<T>): Resource<T> {
         return try {
-            val response = apiCall()
-            if (response.isSuccessful) {
-                val body = response.body()
-                if (body != null) {
-                    Resource.Success(body)
-                } else if (response.code() == 204 || response.code() == 200) {
-                    @Suppress("UNCHECKED_CAST")
-                    Resource.Success(Unit as T)
-                } else {
-                    Resource.Error("Respon server kosong (HTTP ${response.code()})")
-                }
-            } else {
-                val errorMessage = when (response.code()) {
-                    400 -> "Permintaan tidak valid (HTTP 400)"
-                    401 -> "Sesi telah berakhir, silakan login kembali (HTTP 401)"
-                    403 -> "Akses ditolak (HTTP 403)"
-                    404 -> "Data tidak ditemukan (HTTP 404)"
-                    500 -> "Terjadi kesalahan pada server (HTTP 500)"
-                    else -> "Gagal memproses data (HTTP ${response.code()})"
-                }
-                Resource.Error(errorMessage)
-            }
+            block()
+        } catch (e: IOException) {
+            Resource.Error("Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.")
         } catch (e: Exception) {
-            Resource.Error("Terjadi kesalahan jaringan: ${e.localizedMessage ?: "Koneksi terputus"}", e)
+            Resource.Error("Terjadi kendala saat memproses permintaan. Silakan coba lagi.")
+        }
+    }
+
+    private fun <T> handleListResponse(response: Response<List<T>>): Resource<List<T>> {
+        return if (response.isSuccessful) {
+            Resource.Success(response.body() ?: emptyList())
+        } else {
+            Resource.Error(parseHttpError(response.code(), response.errorBody()?.string()))
+        }
+    }
+
+    private fun <T> handleSingleFromListResponse(
+        response: Response<List<T>>,
+        emptyMessage: String
+    ): Resource<T> {
+        return if (response.isSuccessful) {
+            val item = response.body()?.firstOrNull()
+            if (item != null) Resource.Success(item)
+            else Resource.Error(emptyMessage)
+        } else {
+            Resource.Error(parseHttpError(response.code(), response.errorBody()?.string()))
+        }
+    }
+
+    private fun handleUnitResponse(response: Response<Unit>): Resource<Unit> {
+        return if (response.isSuccessful) {
+            Resource.Success(Unit)
+        } else {
+            Resource.Error(parseHttpError(response.code(), response.errorBody()?.string()))
+        }
+    }
+
+    private fun parseHttpError(code: Int, rawError: String? = null): String {
+        return when (code) {
+            400 -> when {
+                rawError?.contains("Invalid login credentials", ignoreCase = true) == true ->
+                    "Email atau password salah. Silakan cek kembali."
+                rawError?.contains("Email not confirmed", ignoreCase = true) == true ->
+                    "Akun belum diverifikasi. Silakan konfirmasi email Anda terlebih dahulu."
+                rawError?.contains("already registered", ignoreCase = true) == true ->
+                    "Email ini sudah terdaftar. Silakan langsung masuk."
+                else -> "Data yang dimasukkan belum sesuai. Silakan periksa kembali."
+            }
+            401 -> "Sesi Anda telah berakhir. Silakan masuk kembali."
+            403 -> "Anda tidak memiliki izin untuk melakukan tindakan ini."
+            404 -> "Data yang dicari tidak ditemukan."
+            409 -> "Data sudah ada atau jadwal bentrok dengan pesanan lain."
+            422 -> "Data tidak dapat diproses. Pastikan semua kolom sudah benar."
+            in 500..599 -> "Server sedang bermasalah. Coba beberapa saat lagi."
+            else -> "Terjadi gangguan koneksi. Silakan coba lagi."
         }
     }
 }
