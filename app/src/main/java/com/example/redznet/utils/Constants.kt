@@ -6,7 +6,7 @@ object Constants {
     const val ROLE_USER = "user"
 
     // Konfigurasi Klien Jaringan & Base URL (non-rahasia, tanpa token/secret hardcoded)
-    const val BASE_URL = "https://hiusgbswpgztyuqapbdg.supabase.co"
+    const val BASE_URL = "https://hiusgbswpgztyuqapbdg.supabase.co/"
 
     // Nama Folder & Direktori Penyimpanan Lokal (Android File Storage)
     const val LOCAL_STORAGE_ROOT_DIR = "redznet_files"
