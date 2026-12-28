@@ -47,9 +47,7 @@ class AuthViewModel(
             _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
             when (val result = repository.login(email.trim(), password)) {
                 is Resource.Success -> {
-                    val role = result.data.user?.role
-                        ?: repository.getCurrentUserRole()
-                        ?: Constants.ROLE_USER
+                    val role = repository.getCurrentUserRole() ?: Constants.ROLE_USER
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -81,7 +79,7 @@ class AuthViewModel(
             when (val result = repository.register(nama.trim(), email.trim(), password)) {
                 is Resource.Success -> {
                     val loggedIn = repository.isLoggedIn()
-                    val role = result.data.user?.role ?: Constants.ROLE_USER
+                    val role = repository.getCurrentUserRole() ?: Constants.ROLE_USER
                     _uiState.update {
                         it.copy(
                             isLoading = false,

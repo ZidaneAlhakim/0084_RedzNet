@@ -45,13 +45,25 @@ class RedzNetRepository(
                         accessToken = body.accessToken,
                         refreshToken = body.refreshToken.orEmpty()
                     )
-                    val user = body.user
-                    val role = user?.role ?: Constants.ROLE_USER
+                    val authUser = body.user
+                    val userId = authUser?.id.orEmpty()
+
+                    // Ambil nama & role asli dari tabel public.users
+                    var realRole = Constants.ROLE_USER
+                    var realName = authUser?.nama.orEmpty()
+                    if (userId.isNotBlank()) {
+                        val profileRes = getUserById(userId)
+                        if (profileRes is Resource.Success) {
+                            realRole = profileRes.data.role
+                            realName = profileRes.data.nama
+                        }
+                    }
+
                     tokenManager.saveUserSession(
-                        userId = user?.id.orEmpty(),
-                        email = user?.email ?: email,
-                        role = role,
-                        name = user?.nama.orEmpty()
+                        userId = userId,
+                        email = authUser?.email ?: email,
+                        role = realRole,
+                        name = realName
                     )
                     Resource.Success(body)
                 } else {
@@ -76,11 +88,11 @@ class RedzNetRepository(
                             accessToken = body.accessToken,
                             refreshToken = body.refreshToken.orEmpty()
                         )
-                        val user = body.user
+                        val authUser = body.user
                         tokenManager.saveUserSession(
-                            userId = user?.id.orEmpty(),
-                            email = user?.email ?: email,
-                            role = user?.role ?: Constants.ROLE_USER,
+                            userId = authUser?.id.orEmpty(),
+                            email = authUser?.email ?: email,
+                            role = Constants.ROLE_USER,
                             name = nama
                         )
                     }
@@ -267,11 +279,10 @@ class RedzNetRepository(
     }
 
     suspend fun createBooking(booking: Booking): Resource<Booking> {
-        if (!ValidationUtils.isValidJadwalWaktu(booking.jadwalWaktu)) {
+        if (!ValidationUtils.isValidJadwalFormat(booking.jadwalWaktu)) {
             return Resource.Error("Format jadwal belum sesuai. Gunakan contoh: 2026-12-29 19:00.")
         }
 
-        // Cek bentrok jadwal sebelum menyimpan
         val conflictResult = checkScheduleConflict(
             stationId = booking.stationId,
             jadwalWaktu = booking.jadwalWaktu,
@@ -297,7 +308,7 @@ class RedzNetRepository(
         val newDurasi = (updates["durasi_jam"] as? Number)?.toInt() ?: existingBooking.durasiJam
 
         if (updates.containsKey("jadwal_waktu") || updates.containsKey("station_id") || updates.containsKey("durasi_jam")) {
-            if (!ValidationUtils.isValidJadwalWaktu(newJadwal)) {
+            if (!ValidationUtils.isValidJadwalFormat(newJadwal)) {
                 return Resource.Error("Format jadwal belum sesuai. Gunakan contoh: 2026-12-29 19:00.")
             }
             val conflictResult = checkScheduleConflict(
@@ -335,13 +346,17 @@ class RedzNetRepository(
     ): String? {
         val allBookingsResult = getBookings()
         if (allBookingsResult is Resource.Success) {
-            val hasConflict = ValidationUtils.hasScheduleConflict(
-                existingBookings = allBookingsResult.data,
-                targetStationId = stationId,
-                targetJadwal = jadwalWaktu,
-                targetDurasiJam = durasiJam,
-                excludeBookingId = excludeBookingId
-            )
+            val hasConflict = allBookingsResult.data.any { existing ->
+                existing.id != excludeBookingId &&
+                        existing.stationId == stationId &&
+                        existing.statusBooking != Constants.BOOKING_CANCELLED &&
+                        ValidationUtils.isScheduleOverlapping(
+                            existingStartStr = existing.jadwalWaktu,
+                            existingDurationHours = existing.durasiJam,
+                            newStartStr = jadwalWaktu,
+                            newDurationHours = durasiJam
+                        )
+            }
             if (hasConflict) {
                 return "Jadwal tersebut sudah dipesan orang lain. Silakan pilih jam atau PC lain."
             }
@@ -405,6 +420,7 @@ class RedzNetRepository(
             404 -> "Data yang dicari tidak ditemukan."
             409 -> "Data sudah ada atau jadwal bentrok dengan pesanan lain."
             422 -> "Data tidak dapat diproses. Pastikan semua kolom sudah benar."
+            429 -> "Terlalu banyak percobaan dalam waktu singkat. Silakan tunggu sebentar lalu coba lagi."
             in 500..599 -> "Server sedang bermasalah. Coba beberapa saat lagi."
             else -> "Terjadi gangguan koneksi. Silakan coba lagi."
         }
