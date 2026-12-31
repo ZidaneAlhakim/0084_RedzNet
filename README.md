@@ -60,12 +60,12 @@ Aplikasi menerapkan 5 modul dengan operasi **CRUDS** (*Create, Read, Update, Del
 | Dokumen SRS & Diagram UML/ERD (`v0.2`) | Selesai | Use Case, ERD, 2 Activity Diagram, dan Data Dictionary 30 atribut |
 | Struktur MVVM, Konstanta, & Validasi (`utils`) | Selesai | `Constants.kt` & `ValidationUtils.kt` (validasi form & *time-slot overlap*) |
 | Model Entitas (`model`) | Selesai | `User`, `Station`, `Paket`, `Booking`, dan `LocalReceiptFile` |
-| Lapisan Jaringan & JWT (`network` & `TokenManager`) | Selesai | Retrofit, OkHttp, `AuthInterceptor`, Refresh Token DTO |
+| Lapisan Jaringan & JWT (`network` & `TokenManager`) | Selesai | Retrofit, OkHttp, `AuthInterceptor`, Refresh Token DTO, & `BuildConfig` |
 | Repository REST API & Aturan Bisnis (`RedzNetRepository`) | Selesai | CRUDS API, pengecekan bentrok jadwal, kunci `"pending"`, & pembatasan peran |
 | Penyimpanan File Lokal (`data/local/LocalFileRepository.kt`) | Selesai | CRUDS berkas struk lokal pada `redznet_files` tanpa Room DB |
 | Lapisan ViewModel & Factory (`viewmodel`) | Selesai | `RedzNetViewModelFactory` + 6 kelas ViewModel lengkap |
-| Layar Auth, Dashboard, & Profil (`ui/screens` Tahap 1) | Selesai | `LoginScreen`, `RegisterScreen`, `HomeUserScreen`, `HomeAdminScreen`, `ProfileScreen` |
-| Layar CRUDS Entitas & Penyambungan Navigasi Akhir | Berikutnya | `Stations`, `Pakets`, `Bookings`, `Users`, `LocalFiles`, & `RedzNetNavGraph` |
+| Layar Auth, Dashboard, & Profil (`ui/screens` Tahap 1) | Selesai | `LoginScreen`, `RegisterScreen`, `HomeUserScreen` & `HomeAdminScreen` (redesain), `ProfileScreen` |
+| Layar CRUDS Entitas & Penyambungan Navigasi Akhir | Selesai | `Stations`, `Pakets`, `Bookings` (*DateTimePicker*), `Users`, `LocalFiles`, & `RedzNetNavGraph` |
 
 ---
 
@@ -94,3 +94,15 @@ Aplikasi menerapkan 5 modul dengan operasi **CRUDS** (*Create, Read, Update, Del
   - `f7453d5` — Implementasi `StationViewModel`, `PaketViewModel`, `BookingViewModel`, dan `LocalFileViewModel`.
   - `39b0de6` — Implementasi layar `LoginScreen` dan `RegisterScreen` beserta validasi input.
   - `3461adc` — Implementasi layar `HomeUserScreen`, `HomeAdminScreen`, dan `ProfileScreen`.
+- **Minggu 5 (Layar CRUDS Lengkap, Integrasi Navigasi, & Perbaikan Akhir):**
+  - `d41604d3` — Implementasi `StationsScreen` dengan fitur CRUDS dan filter status.
+  - `64bc1d64` — Implementasi `PaketsScreen` dengan fitur CRUDS dan pencarian.
+  - `3bf09bdb` — Implementasi `BookingsScreen` dengan pengecekan bentrok jadwal dan penguncian status `"pending"`.
+  - `2866be01` — Implementasi `UsersScreen` untuk manajemen CRUDS pengguna khusus peran `admin`.
+  - `1f5cf9ee` — Implementasi `LocalFilesScreen` untuk CRUDS bukti reservasi lokal berbasis Android File Storage.
+  - `d65ef30d` — Penyambungan seluruh layar dan ViewModel pada `RedzNetNavGraph`.
+  - `29594eff` — Konfigurasi `BASE_URL` dan `apikey` Supabase melalui `BuildConfig`.
+  - `f304739c` — Penggantian pesan error teknis HTTP menjadi teks yang ramah pengguna.
+  - `d3ad470f` — Penambahan *trailing slash* pada `BASE_URL` dan penyesuaian konfigurasi `BuildConfig`.
+  - `d5968430` — Sinkronisasi peran pengguna (`admin`/`user`) dari tabel `public.users` dan penyempurnaan penanganan error autentikasi.
+  - `21a29c54` — Perbaikan payload `POST` reservasi (`PGRST204`), penambahan *DatePicker & TimePickerDialog* pada jadwal booking, serta redesain dashboard `HomeUserScreen` dan `HomeAdminScreen`.
