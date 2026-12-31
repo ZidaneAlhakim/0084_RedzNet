@@ -292,8 +292,15 @@ class RedzNetRepository(
             return Resource.Error(conflictResult)
         }
 
+        // Kirim hanya kolom asli tabel bookings (tanpa objek relasi user/station/paket)
+        val payload = booking.copy(
+            user = null,
+            station = null,
+            paket = null
+        )
+
         return safeApiCall {
-            val response = apiService.createBooking(booking)
+            val response = apiService.createBooking(payload)
             handleSingleFromListResponse(response, "Gagal membuat reservasi. Silakan coba lagi.")
         }
     }

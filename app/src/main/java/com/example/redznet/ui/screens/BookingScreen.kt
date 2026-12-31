@@ -1,6 +1,10 @@
 package com.example.redznet.ui.screens
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
@@ -30,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.redznet.model.Booking
@@ -55,6 +62,7 @@ import com.example.redznet.ui.components.LoadingBox
 import com.example.redznet.ui.components.SearchInputField
 import com.example.redznet.utils.Constants
 import com.example.redznet.viewmodel.BookingViewModel
+import java.util.Calendar
 import java.util.Locale
 
 @Composable
@@ -68,7 +76,16 @@ fun BookingsScreen(
     var bookingToDelete by remember { mutableStateOf<Booking?>(null) }
 
     LaunchedEffect(Unit) {
+        bookingViewModel.clearMessages()
         bookingViewModel.loadAllData()
+    }
+
+    // Opsional: notifikasi sukses otomatis hilang setelah 3 detik
+    LaunchedEffect(uiState.successMessage) {
+        if (uiState.successMessage != null) {
+            kotlinx.coroutines.delay(3000)
+            bookingViewModel.clearMessages()
+        }
     }
 
     Scaffold(
@@ -332,6 +349,9 @@ private fun BookingFormDialog(
     onDismiss: () -> Unit,
     onSave: (Station, Paket, String, Boolean) -> Unit
 ) {
+    val context = LocalContext.current
+    val calendar = remember { Calendar.getInstance() }
+
     var selectedStation by remember {
         mutableStateOf(
             stations.firstOrNull { it.id == initialBooking?.stationId } ?: stations.first()
@@ -343,12 +363,51 @@ private fun BookingFormDialog(
         )
     }
     var jadwalWaktu by remember {
-        mutableStateOf(initialBooking?.jadwalWaktu ?: "2026-12-29 19:00")
+        mutableStateOf(
+            initialBooking?.jadwalWaktu ?: String.format(
+                Locale.getDefault(),
+                "%04d-%02d-%02d %02d:00",
+                calendar.get(Calendar.YEAR),
+                calendar.get(Calendar.MONTH) + 1,
+                calendar.get(Calendar.DAY_OF_MONTH),
+                (calendar.get(Calendar.HOUR_OF_DAY) + 1).coerceAtMost(23)
+            )
+        )
     }
     var saveLocalReceipt by remember { mutableStateOf(true) }
 
     var stationExpanded by remember { mutableStateOf(false) }
     var paketExpanded by remember { mutableStateOf(false) }
+
+    val openDateTimePicker = {
+        DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                TimePickerDialog(
+                    context,
+                    { _, hourOfDay, minute ->
+                        jadwalWaktu = String.format(
+                            Locale.getDefault(),
+                            "%04d-%02d-%02d %02d:%02d",
+                            year,
+                            month + 1,
+                            dayOfMonth,
+                            hourOfDay,
+                            minute
+                        )
+                    },
+                    calendar.get(Calendar.HOUR_OF_DAY),
+                    calendar.get(Calendar.MINUTE),
+                    true
+                ).show()
+            },
+            calendar.get(Calendar.YEAR),
+            calendar.get(Calendar.MONTH),
+            calendar.get(Calendar.DAY_OF_MONTH)
+        ).apply {
+            datePicker.minDate = System.currentTimeMillis() - 1000
+        }.show()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -417,13 +476,36 @@ private fun BookingFormDialog(
                     }
                 }
 
-                OutlinedTextField(
-                    value = jadwalWaktu,
-                    onValueChange = { jadwalWaktu = it },
-                    label = { Text("Jadwal (YYYY-MM-DD HH:mm)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // Field Jadwal Waktu: ketuk untuk buka Kalender -> Jam (24 jam)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { openDateTimePicker() }
+                ) {
+                    OutlinedTextField(
+                        value = jadwalWaktu,
+                        onValueChange = {},
+                        readOnly = true,
+                        enabled = false,
+                        label = { Text("Jadwal Waktu (Tanggal & Jam)") },
+                        placeholder = { Text("Ketuk untuk pilih tanggal & jam") },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.DateRange,
+                                contentDescription = "Pilih Tanggal dan Jam"
+                            )
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                            disabledBorderColor = MaterialTheme.colorScheme.outline,
+                            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 Text(
                     text = "Estimasi Biaya: Rp ${String.format(Locale.US, "%,.0f", selectedPaket.harga)} (On-Site)",
